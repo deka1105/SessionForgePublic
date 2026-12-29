@@ -13,6 +13,9 @@
   "keywords": ["browser", "electron", "multi-session", "multi-account"],
   "author": "",
   "license": "MIT",
+  "dependencies": {
+    "extract-zip": "^2.0.1"
+  },
   "devDependencies": {
     "electron": "^33.0.0",
     "electron-builder": "^25.1.8"
@@ -23,6 +26,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "extensions/**/*",
       "renderer/**/*",
       "assets/**/*"
     ],

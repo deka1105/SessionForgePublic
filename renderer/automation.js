@@ -308,6 +308,9 @@ const automation = (() => {
       const step = steps[i];
       if (onStep) onStep(i, step, "running");
       try {
+        // The active tab may have just been woken and still be loading.
+        const tab = state.tabs.find(t => t.id === state.activeTab);
+        if (tab) await wakeTab(tab);
         const executor = actions[step.action];
         if (!executor) throw new Error(`Unknown action: ${step.action}`);
         await executor(step.params || {});
@@ -432,6 +435,19 @@ const automation = (() => {
     }
   }
 
+  // Run on a tab, loading it first if it is asleep and keeping it awake
+  // until the script ends.
+  async function runScriptOnTab(tab, steps, onStep) {
+    tab.busy++;
+    try {
+      const wv = await wakeTab(tab);
+      await runScriptOnWebview(wv, steps, onStep);
+    } finally {
+      tab.busy--;
+      tab.lastUsed = Date.now();
+    }
+  }
+
   // Run different scripts on different identities in parallel.
   // assignments: [{sessionId, steps}]
   async function runMulti(assignments, onStatus) {
@@ -442,8 +458,7 @@ const automation = (() => {
         openTab(sessionId);
         tab = state.tabs[state.tabs.length - 1];
       }
-      const wv = tab.webview;
-      return runScriptOnWebview(wv, steps, (i, step, status, err) => {
+      return runScriptOnTab(tab, steps, (i, step, status, err) => {
         if (onStatus) onStatus(sessionId, scriptName, i, step, status, err);
       }).then(() => ({ sessionId, scriptName, result: "done" }))
         .catch(e => ({ sessionId, scriptName, result: "error", error: e.message }));
@@ -451,5 +466,5 @@ const automation = (() => {
     return Promise.all(promises);
   }
 
-  return { actions, runScript, runScriptOnWebview, runMulti, startRecording, stopRecording, isRecording, getActiveWebview };
+  return { actions, runScript, runScriptOnWebview, runScriptOnTab, runMulti, startRecording, stopRecording, isRecording, getActiveWebview };
 })();

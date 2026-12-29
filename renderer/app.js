@@ -10,8 +10,11 @@
 //                at the same URL but use different sessions, giving you two
 //                independent logins to the same site.
 //
-// We keep one <webview> element per tab and toggle CSS visibility to switch.
-// That preserves each tab's scroll/state across tab switches.
+// Each *awake* tab has one <webview> element and we toggle CSS visibility to
+// switch, which preserves scroll/state across tab switches. A *sleeping* tab
+// has webview === null and costs no process or memory. Restored tabs start
+// asleep, and idle background tabs are put to sleep (see "tab sleep" below).
+// Anything that needs a tab's page should go through wakeTab().
 
 const $  = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -22,7 +25,7 @@ const el = (tag, props = {}, ...kids) => {
 
 const state = {
   sessions:        [],   // [{id, name, color}]
-  tabs:            [],   // [{id, sessionId, url, title, webview}]
+  tabs:            [],   // [{id, sessionId, url, title, webview|null, loaded, lastUsed, busy}]
   activeTab:       null, // tab id
   lastTabPerSess:  {},   // sessionId → most-recently-activated tab id
   editingSessionId: null, // when the identity modal is open in "edit" mode
@@ -70,24 +73,17 @@ function restoreTabs() {
   const wanted = saved.tabs.filter(t => validSessionIds.has(t.sessionId));
   if (!wanted.length) return;
 
-  for (const t of wanted) {
-    openTab(t.sessionId, t.url);
-    const last = state.tabs[state.tabs.length - 1];
-    if (last && t.title && t.title !== "Loading…") last.title = t.title;
-    if (last && t.favicon) last.favicon = t.favicon;
-  }
-  renderTabs();
-  renderSidebar();    // refresh tiles with restored favicons
+  // Restore every tab asleep: it shows in the strip and sidebar, but its page
+  // only loads when the user clicks it.
+  const restored = wanted.map(t => addTab(t.sessionId, t.url, {
+    title:   t.title && t.title !== "Loading…" ? t.title : "",   // "" falls back to the URL
+    favicon: t.favicon ?? null,
+  }));
 
-  // Re-focus the previously active tab if possible. activeIndex is in the
-  // *original* saved array; map it back to the filtered+opened set.
-  const wantedActive = saved.tabs[saved.activeIndex];
-  if (wantedActive) {
-    const filteredIdx = wanted.indexOf(wantedActive);
-    if (filteredIdx >= 0 && state.tabs[filteredIdx]) {
-      activateTab(state.tabs[filteredIdx].id);
-    }
-  }
+  // Load just the previously active tab. activeIndex is in the *original*
+  // saved array; map it back to the filtered set.
+  const activeIdx = wanted.indexOf(saved.tabs[saved.activeIndex]);
+  activateTab((restored[activeIdx] ?? restored[restored.length - 1]).id);
 }
 
 // ── sidebar tree (identity → open tabs) ──────────────────────────────────
@@ -178,8 +174,8 @@ function renderSidebar() {
         }
 
         const tabItem = el("li", {
-          className: "tree-tab" + (isActive ? " active" : ""),
-          title: t.url,
+          className: "tree-tab" + (isActive ? " active" : "") + (t.webview ? "" : " asleep"),
+          title: t.url + (t.webview ? "" : " (sleeping, click to load)"),
         },
           el("span", { className: "tree-tab-title", textContent: t.title || t.url.slice(0, 25) }),
           ...schedBadgeElements,
@@ -275,9 +271,10 @@ function scheduleOnTab(tabId, sessionId, script, schedInput) {
   if (!tab) return;
 
   const runOnce = () => {
-    const wv = tab.webview;
-    automation.runScriptOnWebview(wv, script.steps, null);
+    automation.runScriptOnTab(tab, script.steps, null)
+      .catch(e => console.error(`Scheduled script "${script.name}" failed: ${e.message}`));
   };
+  wakeTab(tab).catch(() => {});   // load now so the page is ready when the timer fires
 
   let timer;
   if (parsed.type === "once") {
@@ -335,26 +332,51 @@ async function deleteSession(id) {
 
 // ── tabs ─────────────────────────────────────────────────────────────────
 function openTab(sessionId, url = DEFAULT_HOME) {
-  const id      = crypto.randomUUID().slice(0, 8);
-  const session = state.sessions.find(s => s.id === sessionId);
-  if (!session) return;
+  if (!state.sessions.some(s => s.id === sessionId)) return;
+  activateTab(addTab(sessionId, url).id);   // activating loads the page
+}
+
+// Register a tab without loading its page.
+function addTab(sessionId, url, { title = "Loading…", favicon = null } = {}) {
+  const tab = {
+    id: crypto.randomUUID().slice(0, 8), sessionId, url, title, favicon,
+    webview:  null,         // null while asleep
+    loaded:   null,         // promise: resolves with the webview once usable
+    lastUsed: Date.now(),
+    busy:     0,            // number of scripts currently running on this tab
+  };
+  state.tabs.push(tab);
+  return tab;
+}
+
+function attachWebview(tab) {
+  const { id, sessionId } = tab;
 
   // A <webview> can't change its `partition` after attach, so we set it now.
   const wv = document.createElement("webview");
   wv.setAttribute("partition", `persist:${sessionId}`);
-  wv.setAttribute("src", url);
+  wv.setAttribute("src", tab.url);
   wv.setAttribute("allowpopups", "");
   wv.className = "view";
-  $("viewHost").append(wv);
-
-  const tab = { id, sessionId, url, title: "Loading…", favicon: null, webview: wv };
-  state.tabs.push(tab);
+  tab.webview = wv;
+  tab.domReady = false;
+  tab.loaded = new Promise(resolve => {
+    const done = () => resolve(wv);
+    wv.addEventListener("dom-ready", () => {
+      tab.domReady = true;
+      // Give client-rendered pages a moment to draw before scripts click on them.
+      const settle = () => setTimeout(done, 1000);
+      if (wv.isLoading()) wv.addEventListener("did-stop-loading", settle, { once: true });
+      else settle();
+    }, { once: true });
+    setTimeout(done, 30000);   // a page that never stops loading must not block scripts
+  });
 
   // Wire up webview events so the URL bar + tab title track navigation.
   // Each event persists tabs so a relaunch restores the latest URL/title.
   wv.addEventListener("page-title-updated",  e => { tab.title = e.title; renderTabs(); persistTabs(); });
   wv.addEventListener("did-navigate",        e => { tab.url = e.url; if (id === state.activeTab) $("urlInput").value = e.url; persistTabs(); recordHistory(sessionId, e.url, tab.title); });
-  wv.addEventListener("did-navigate-in-page",e => { tab.url = e.url; if (id === state.activeTab) $("urlInput").value = e.url; persistTabs(); });
+  wv.addEventListener("did-navigate-in-page",e => { if (!e.isMainFrame) return; tab.url = e.url; if (id === state.activeTab) $("urlInput").value = e.url; persistTabs(); });
   wv.addEventListener("page-favicon-updated",e => { tab.favicon = e.favicons?.[0] ?? null; renderSidebar(); persistTabs(); });
   wv.addEventListener("found-in-page", e => {
     if (id === state.activeTab && e.result) {
@@ -362,15 +384,74 @@ function openTab(sessionId, url = DEFAULT_HOME) {
     }
   });
 
-  activateTab(id);
-  persistTabs();
+  // Extensions must be in the identity's partition before its first page loads.
+  window.api.ensureExtensions(sessionId).catch(() => {}).then(() => {
+    if (tab.webview === wv && state.tabs.includes(tab)) $("viewHost").append(wv);
+  });
 }
 
+// ── tab sleep ────────────────────────────────────────────────────────────
+// Every loaded page holds a renderer process, often hundreds of MB, even when
+// hidden. Background tabs unused for TAB_SLEEP_MS are unloaded and reload from
+// their URL on the next click. Cookies and logins live in the partition, so
+// they survive; scroll position and back/forward history don't.
+const TAB_SLEEP_MS = 15 * 60 * 1000;
+
+/** Load a tab's page if it is asleep. Resolves with its webview once usable. */
+async function wakeTab(tab) {
+  if (!state.tabs.includes(tab)) throw new Error("Tab is closed");
+  if (!tab.webview) {
+    tab.lastUsed = Date.now();
+    attachWebview(tab);
+    renderTabs();
+    renderSidebar();
+  }
+  return tab.loaded;
+}
+
+function canSleep(tab) {
+  return !!tab.webview && tab.domReady
+    && tab.id !== state.activeTab
+    && Date.now() - tab.lastUsed >= TAB_SLEEP_MS
+    && !tab.busy
+    && !state.tabSchedules[tab.id]
+    && !automation.isRecording()
+    && !tab.webview.isCurrentlyAudible();
+}
+
+// True if the page holds text the user typed but hasn't sent.
+function hasUnsentText(tab) {
+  return tab.webview.executeJavaScript(`
+    [...document.querySelectorAll('textarea, input:not([type]), input[type=text], input[type=email], input[type=search]')]
+      .some(e => e.value.trim() && e.value !== e.defaultValue && e.getClientRects().length) ||
+    [...document.querySelectorAll('[contenteditable=""], [contenteditable="true"]')]
+      .some(e => e.textContent.trim() && e.getClientRects().length)
+  `);
+}
+
+async function sleepIdleTabs() {
+  await Promise.all(state.tabs.filter(canSleep).map(async tab => {
+    try { if (await hasUnsentText(tab)) return; } catch { return; }
+    if (!state.tabs.includes(tab) || !canSleep(tab)) return;   // may have changed while we asked
+    tab.webview.remove();
+    tab.webview = tab.loaded = null;
+    renderTabs();
+    renderSidebar();
+  }));
+}
+setInterval(sleepIdleTabs, 60 * 1000);
+
 function activateTab(id) {
+  // The idle clock starts when the user leaves a tab.
+  const leaving = state.tabs.find(t => t.id === state.activeTab);
+  if (leaving) leaving.lastUsed = Date.now();
+
   state.activeTab = id;
-  for (const t of state.tabs) t.webview.classList.toggle("active", t.id === id);
   const t = state.tabs.find(t => t.id === id);
+  if (t && !t.webview) attachWebview(t);   // asleep: load it now
+  for (const t of state.tabs) t.webview?.classList.toggle("active", t.id === id);
   if (t) {
+    t.lastUsed = Date.now();
     state.lastTabPerSess[t.sessionId] = id;  // remember focus per identity
     $("urlInput").value = t.url;
     const s = state.sessions.find(s => s.id === t.sessionId);
@@ -409,7 +490,7 @@ function closeTab(id) {
   const i = state.tabs.findIndex(t => t.id === id);
   if (i < 0) return;
   const closing = state.tabs[i];
-  closing.webview.remove();
+  closing.webview?.remove();
   state.tabs.splice(i, 1);
 
   // Drop the last-focus pointer if it pointed at the closed tab; fall back
@@ -462,8 +543,8 @@ function renderTabs() {
     // Individual tabs in this group
     for (const t of tabs) {
       const node = el("div", {
-        className: "tab" + (t.id === state.activeTab ? " active" : ""),
-        title:     `${s?.name ?? "?"} — ${t.url}`,
+        className: "tab" + (t.id === state.activeTab ? " active" : "") + (t.webview ? "" : " asleep"),
+        title:     `${s?.name ?? "?"} — ${t.url}${t.webview ? "" : " (sleeping, click to load)"}`,
         draggable: true,
         onclick:   () => activateTab(t.id),
       },
@@ -487,7 +568,9 @@ function navigate(rawInput) {
   const url = normalizeUrl(rawInput);
   const t   = state.tabs.find(t => t.id === state.activeTab);
   if (t) {
-    t.webview.loadURL(url);
+    const wv = t.webview;
+    if (t.domReady) wv.loadURL(url);
+    else wv.addEventListener("dom-ready", () => wv.loadURL(url), { once: true });  // just woken: loadURL throws until ready
     t.url = url;
     persistTabs();
     return;

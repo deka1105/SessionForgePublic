@@ -595,7 +595,7 @@ const automationPanel = (() => {
       const tab = state.tabs.find(t => t.id === a.tabId);
       if (!tab) { histEntry.status = "error"; return; }
       try {
-        await automation.runScriptOnWebview(tab.webview, a.steps, null);
+        await automation.runScriptOnTab(tab, a.steps, null);
         histEntry.status = "complete";
         histEntry.timestamp = Date.now();
         if (state.tabSchedules[a.tabId]) state.tabSchedules[a.tabId].status = "waiting";
@@ -608,6 +608,10 @@ const automationPanel = (() => {
         log(`[${identity?.name}] ✗ ${a.scriptName}: ${e.message}`, "error");
       }
     };
+
+    // Load now so the page is ready when the timer fires.
+    const target = state.tabs.find(t => t.id === a.tabId);
+    if (target) wakeTab(target).catch(() => {});
 
     let timer;
     let nextRunAt = 0;

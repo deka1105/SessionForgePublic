@@ -27,6 +27,16 @@ contextBridge.exposeInMainWorld("api", {
   exportIdentity:   (sessionId) => ipcRenderer.invoke("identity:export", sessionId),
   importIdentity:   ()          => ipcRenderer.invoke("identity:import"),
 
+  // Chrome extensions
+  listExtensions:      ()            => ipcRenderer.invoke("extensions:list"),
+  ensureExtensions:    (sessionId)   => ipcRenderer.invoke("extensions:ensure", sessionId),
+  addStoreExtension:   (input)       => ipcRenderer.invoke("extensions:add-store", input),
+  addLocalExtension:   (kind)        => ipcRenderer.invoke("extensions:add-local", kind),
+  setExtensionEnabled: (id, enabled) => ipcRenderer.invoke("extensions:set-enabled", id, enabled),
+  removeExtension:     (id)          => ipcRenderer.invoke("extensions:remove", id),
+  openExtensionPopup:  (opts)        => ipcRenderer.invoke("extensions:popup", opts),
+  onExtensionOpenTab:  (callback)    => ipcRenderer.on("extensions:open-tab", (_e, data) => callback(data)),
+
   // Automation
   saveScreenshot:   (pngBase64) => ipcRenderer.invoke("automation:save-screenshot", pngBase64),
   savePdf:          (pdfBase64) => ipcRenderer.invoke("automation:save-pdf", pdfBase64),

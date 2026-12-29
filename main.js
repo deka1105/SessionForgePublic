@@ -13,6 +13,7 @@
 const { app, BrowserWindow, ipcMain, session, dialog, Menu } = require("electron");
 const path = require("node:path");
 const fs   = require("node:fs");
+const extensions = require("./extensions");
 
 // Make the dock tooltip and menu show "SessionForge" instead of "Electron".
 // Must be called before app is ready.
@@ -89,6 +90,8 @@ ipcMain.handle("sessions:clear", async (_e, id) => {
   await part.clearStorageData();
   return true;
 });
+
+extensions.register();
 
 // ─── Bookmarks (per-identity) ────────────────────────────────────────────
 const bookmarksFile = () => path.join(app.getPath("userData"), "bookmarks.json");
