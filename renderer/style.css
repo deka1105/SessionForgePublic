@@ -157,6 +157,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 }
 .tree-tab:hover { background: var(--bg-hover); color: var(--text); }
 .tree-tab.active { color: var(--text); background: var(--bg-hover); }
+/* Sleeping tabs (page not loaded) are dimmed in the sidebar and tab strip. */
+.tree-tab.asleep .tree-tab-title, .tab.asleep .tab-title { opacity: .55; }
 .tree-tab-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-tab-sched-badge { font-size: 10px; cursor: default; }
 .tree-tab-sched-badge.running { animation: pulse 1s infinite; }
@@ -802,3 +804,28 @@ body.is-recording #urlBar .recording-dot { display: block; }
 }
 .auto-prompt-ok { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
 .auto-prompt-ok:hover { background: var(--accent); }
+
+/* ── Chrome extensions ───────────────────────────────────────────────── */
+#extButtons { display: flex; gap: 2px; }
+#extButtons:empty { display: none; }
+.ext-btn { display: grid; place-items: center; padding: 0; }
+.ext-btn img, .ext-icon img { width: 18px; height: 18px; object-fit: contain; }
+#extensionsModal { width: 480px; }
+#extList { list-style: none; margin: 0 0 14px; padding: 0; max-height: 300px; overflow-y: auto; }
+.ext-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ext-icon { width: 18px; text-align: center; flex-shrink: 0; }
+.ext-info { flex: 1; min-width: 0; }
+.ext-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-note { color: var(--muted); font-size: 11px; }
+#extensionsModal button {
+  background: transparent; color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+}
+#extensionsModal button:hover { background: var(--bg-hover); }
+#extStoreForm { display: flex; gap: 8px; }
+#extStoreInput {
+  flex: 1; min-width: 0; padding: 6px 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+#extStatus { min-height: 16px; margin: 8px 0; font-size: 12px; color: var(--muted); }
+#extStatus.error { color: var(--danger); }

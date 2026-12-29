@@ -74,6 +74,25 @@ more, then click any identity to open a tab as that user.
      one click. Two tabs on the same site, two separate logins.
 - ✅ Persistent identity list (`~/Library/.../sessions.json`)
 
+## Chrome extensions
+
+Click 🧩 in the toolbar to add an extension from a Chrome Web Store link, an
+unpacked folder, or a `.crx`/`.zip` file. It runs in every identity, with
+separate data in each one. Reload open pages after adding one.
+
+- Electron supports only part of the Chrome extension API. The manager lists
+  any permission an extension asks for that isn't supported. Context menus,
+  notifications, cookies access, keyboard shortcuts and native messaging
+  don't work, so password managers in particular may not.
+- `storage.sync` data stays on this computer.
+- Extensions don't update themselves. Add the same one again to update it.
+
+## Tab sleep
+
+Restored tabs load when you click them, and background tabs unload after 15
+minutes without use (`TAB_SLEEP_MS` in `renderer/app.js`). Tabs that are playing
+audio, hold unsent text, or are running or scheduled to run a script stay awake.
+
 ## Architecture
 
 ```
